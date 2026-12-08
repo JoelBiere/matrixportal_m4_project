@@ -31,6 +31,7 @@ set(SOURCES
 
         # Your custom modules
         wifi_manager.cpp
+        settings.cpp
         web_server.cpp
         matrix_display.cpp
         holiday_animation.cpp

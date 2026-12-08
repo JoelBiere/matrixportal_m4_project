@@ -1,6 +1,12 @@
 #include "web_server.h"
 #include "matrix_display.h"
 #include "wifi_manager.h"
+#include "settings.h"
+#include "web_pages.h"
+
+// ============================================================================
+// Request handling
+// ============================================================================
 
 void initializeWebServer()
 {
@@ -10,59 +16,391 @@ void initializeWebServer()
 
 void handleWebClients()
 {
-    if (wifiStatus == WL_CONNECTED)
+    WiFiClient client = server.available();
+    if (client)
     {
-        WiFiClient client = server.available();
-        if (client)
-        {
-            handleWebClient(client);
-        }
+        handleWebClient(client);
     }
 }
 
+// Read one HTTP request: request line, headers (for Content-Length), and a
+// small form body for POSTs. Gives up after a couple of seconds.
 void handleWebClient(WiFiClient client)
 {
-    Serial.println("Client connected");
-    String request = "";
-    String currentLine = "";
+    String requestLine = "";
+    String line = "";
+    int contentLength = 0;
+    bool firstLine = true;
+    uint32_t start = millis();
 
-    while (client.connected())
+    bool gotAnything = false;
+    while (client.connected() && millis() - start < 2000)
     {
-        if (client.available())
+        if (!client.available())
         {
-            char c = client.read();
-
-            if (c == '\n')
-            {
-                if (currentLine.length() == 0)
-                {
-                    processRequest(client, request);
-                    break;
-                }
-                else
-                {
-                    if (currentLine.startsWith("GET "))
-                    {
-                        request = currentLine;
-                    }
-                    currentLine = "";
-                }
-            }
-            else if (c != '\r')
-            {
-                currentLine += c;
-            }
+            // Browsers open spare "preconnect" sockets that never send anything.
+            // Don't let one of those hold up the real requests behind it.
+            if (!gotAnything && millis() - start > 600) break;
+            delay(1);
+            continue;
         }
+        gotAnything = true;
+        char c = client.read();
+        if (c == '\r') continue;
+        if (c != '\n') { if (line.length() < 2048) line += c; continue; }
+
+        if (line.length() == 0) break;   // blank line = end of headers
+        if (firstLine) { requestLine = line; firstLine = false; }
+        else if (line.substring(0, 15).equalsIgnoreCase("Content-Length:")) {
+            contentLength = line.substring(15).toInt();
+        }
+        line = "";
     }
 
+    String body = "";
+    contentLength = min(contentLength, 1024);
+    while (client.connected() && (int)body.length() < contentLength && millis() - start < 3000)
+    {
+        if (client.available()) body += (char)client.read();
+        else delay(1);
+    }
+
+    if (requestLine.length() > 0)
+    {
+        processRequest(client, requestLine, body);
+    }
+
+    delay(1);
     client.stop();
-    Serial.println("Client disconnected");
 }
 
-// Convert IPAddress to String (since toString isn't available)
+// ============================================================================
+// Small helpers
+// ============================================================================
+
 String ipAddressToString(IPAddress ip) {
     return String(ip[0]) + "." + String(ip[1]) + "." + String(ip[2]) + "." + String(ip[3]);
 }
+
+String urlDecode(const String& in)
+{
+    String out;
+    out.reserve(in.length());
+    for (unsigned int i = 0; i < in.length(); i++)
+    {
+        char c = in.charAt(i);
+        if (c == '+') out += ' ';
+        else if (c == '%' && i + 2 < in.length())
+        {
+            char hex[3] = {in.charAt(i + 1), in.charAt(i + 2), 0};
+            out += (char)strtol(hex, nullptr, 16);
+            i += 2;
+        }
+        else out += c;
+    }
+    return out;
+}
+
+// Value of key in "a=1&b=2" (query string or form body), URL-decoded.
+String getParam(const String& params, const String& key)
+{
+    int pos = 0;
+    while (pos < (int)params.length())
+    {
+        int amp = params.indexOf('&', pos);
+        if (amp < 0) amp = params.length();
+        String pair = params.substring(pos, amp);
+        int eq = pair.indexOf('=');
+        String k = eq >= 0 ? pair.substring(0, eq) : pair;
+        if (k == key) return urlDecode(eq >= 0 ? pair.substring(eq + 1) : "");
+        pos = amp + 1;
+    }
+    return "";
+}
+
+// Old-style helpers, still used by the Spotify / Teams sign-in pages.
+// They take the whole request line ("GET /x?a=1&b=2 HTTP/1.1").
+String extractString(String request, String param)
+{
+    int q = request.indexOf('?');
+    int sp = request.indexOf(' ', q < 0 ? 0 : q);
+    if (q < 0) return "";
+    String query = request.substring(q + 1, sp < 0 ? request.length() : sp);
+    String key = param.endsWith("=") ? param.substring(0, param.length() - 1) : param;
+    return getParam(query, key);
+}
+
+int extractParameter(String request, String param)
+{
+    return extractString(request, param).toInt();
+}
+
+String jsonEscape(const String& s)
+{
+    String out;
+    out.reserve(s.length() + 8);
+    for (unsigned int i = 0; i < s.length(); i++)
+    {
+        char c = s.charAt(i);
+        if (c == '"' || c == '\\') { out += '\\'; out += c; }
+        else if ((uint8_t)c < 0x20) { out += ' '; }
+        else out += c;
+    }
+    return out;
+}
+
+void sendHeaders(WiFiClient& client, const char* contentType, const char* status = "200 OK")
+{
+    client.print("HTTP/1.1 ");
+    client.println(status);
+    client.print("Content-Type: ");
+    client.println(contentType);
+    client.println("Cache-Control: no-store");
+    client.println("Connection: close");
+    client.println();
+}
+
+// Large pages are sent in pieces; the WiFi chip prefers small writes.
+void sendLarge(WiFiClient& client, const char* text)
+{
+    size_t len = strlen(text);
+    const size_t CHUNK = 1024;
+    for (size_t off = 0; off < len; off += CHUNK)
+    {
+        client.write((const uint8_t*)text + off, min(CHUNK, len - off));
+    }
+}
+
+// ============================================================================
+// JSON endpoints used by the page
+// ============================================================================
+
+void sendState(WiFiClient& client)
+{
+    String j = "{";
+    j += "\"widget\":" + String((int)currentWidget);
+    j += ",\"name\":\"" + String(widgetName(currentWidget)) + "\"";
+    j += ",\"mode\":\"" + String(settings.mode == MODE_CYCLE ? "cycle" : "pinned") + "\"";
+    j += ",\"playlist\":" + String(settings.playlistMask);
+    j += ",\"dwell\":" + String(settings.dwellSeconds);
+    j += ",\"color\":" + String(settings.colorIndex);
+    j += ",\"text\":\"" + jsonEscape(String(settings.text)) + "\"";
+    j += ",\"ssid\":\"" + jsonEscape(currentSsid()) + "\"";
+    j += ",\"setup\":" + String(isSetupMode() ? "true" : "false");
+    j += "}";
+    sendHeaders(client, "application/json");
+    client.print(j);
+}
+
+// Saved networks (names only - passwords never leave the board) + scan results
+void sendWifiInfo(WiFiClient& client, bool rescan)
+{
+    String j = "{\"current\":\"" + jsonEscape(currentSsid()) + "\",\"saved\":[";
+    bool first = true;
+    for (int i = MAX_SAVED_NETWORKS - 1; i >= 0; i--)
+    {
+        if (settings.networks[i].ssid[0] == '\0') continue;
+        if (!first) j += ",";
+        j += "\"" + jsonEscape(String(settings.networks[i].ssid)) + "\"";
+        first = false;
+    }
+    j += "],\"nearby\":[";
+    ScannedNetwork nets[20];
+    int n = getScannedNetworks(nets, 20, rescan);
+    for (int i = 0; i < n; i++)
+    {
+        if (i) j += ",";
+        j += "{\"ssid\":\"" + jsonEscape(nets[i].ssid) + "\",\"rssi\":" + String(nets[i].rssi) +
+             ",\"open\":" + String(nets[i].open ? "true" : "false") + "}";
+    }
+    j += "]}";
+    sendHeaders(client, "application/json");
+    client.print(j);
+}
+
+// ============================================================================
+// Routing
+// ============================================================================
+
+void processRequest(WiFiClient client, String request, String body)
+{
+    // "GET /path?query HTTP/1.1"
+    int sp1 = request.indexOf(' ');
+    int sp2 = request.indexOf(' ', sp1 + 1);
+    String method = request.substring(0, sp1);
+    String target = request.substring(sp1 + 1, sp2 < 0 ? request.length() : sp2);
+    int q = target.indexOf('?');
+    String path = q >= 0 ? target.substring(0, q) : target;
+    String query = q >= 0 ? target.substring(q + 1) : "";
+
+    // Log the path only: query strings and bodies can hold passwords / auth codes
+    Serial.println("HTTP " + method + " " + path);
+
+    // ---- Setup hotspot: only the WiFi pages are available ----------------------
+    if (isSetupMode())
+    {
+        if (method == "POST" && path == "/wifi/save")
+        {
+            String ssid = getParam(body, "ssid");
+            String pass = getParam(body, "pass");
+            if (addSavedNetwork(ssid, pass) && saveSettings())
+            {
+                sendHeaders(client, "text/plain");
+                client.print("Saved. The matrix is restarting to join " + ssid + "...");
+                client.flush();
+                delay(1500);
+                client.stop();
+                Serial.println("Saved new network, restarting...");
+                delay(500);
+                NVIC_SystemReset();
+            }
+            sendHeaders(client, "text/plain", "400 Bad Request");
+            client.print("Could not save that network (name 1-32 chars, password up to 63).");
+        }
+        else if (path == "/wifi/info")
+        {
+            sendWifiInfo(client, false);
+        }
+        else
+        {
+            sendHeaders(client, "text/html; charset=UTF-8");
+            sendLarge(client, SETUP_PAGE_HTML);
+        }
+        return;
+    }
+
+    // ---- Main page and screen control ------------------------------------------
+    if (path == "/" || path == "/index.html")
+    {
+        sendHeaders(client, "text/html; charset=UTF-8");
+        sendLarge(client, CONTROL_PAGE_HTML);
+    }
+    else if (path == "/state")
+    {
+        sendState(client);
+    }
+    else if (path == "/widget")
+    {
+        setWidget((WidgetType)getParam(query, "w").toInt());
+        saveSettings();
+        sendState(client);
+    }
+    else if (path == "/color")
+    {
+        showSolidColor(getParam(query, "c").toInt());
+        saveSettings();
+        sendState(client);
+    }
+    else if (path == "/text")
+    {
+        showScrollingText(getParam(query, "msg"));
+        saveSettings();
+        sendState(client);
+    }
+    else if (path == "/playlist" && method == "POST")
+    {
+        uint16_t mask = (uint16_t)getParam(body, "mask").toInt();
+        mask &= ~(1 << WIDGET_NONE);                       // "Off" isn't a playlist item
+        mask &= (1 << WIDGET_COUNT) - 1;
+        int dwell = constrain(getParam(body, "dwell").toInt(), 3, 3600);
+        settings.playlistMask = mask;
+        settings.dwellSeconds = dwell;
+        startPlaylist();
+        saveSettings();
+        sendState(client);
+    }
+    else if (path == "/playlist/start")
+    {
+        startPlaylist();
+        saveSettings();
+        sendState(client);
+    }
+
+    // ---- WiFi networks ---------------------------------------------------------------
+    else if (path == "/wifi/info")
+    {
+        sendWifiInfo(client, getParam(query, "scan") == "1");
+    }
+    else if (path == "/wifi/save" && method == "POST")
+    {
+        String ssid = getParam(body, "ssid");
+        bool ok = addSavedNetwork(ssid, getParam(body, "pass")) && saveSettings();
+        sendHeaders(client, "text/plain", ok ? "200 OK" : "400 Bad Request");
+        client.print(ok ? "Saved " + ssid + ". It will be used whenever it's in range."
+                        : String("Could not save that network (name 1-32 chars, password up to 63)."));
+    }
+    else if (path == "/wifi/forget" && method == "POST")
+    {
+        String ssid = getParam(body, "ssid");
+        bool ok = forgetSavedNetwork(ssid) && saveSettings();
+        sendHeaders(client, "text/plain", ok ? "200 OK" : "404 Not Found");
+        client.print(ok ? "Forgot " + ssid : String("Not a saved network"));
+    }
+
+    // ---- Weather debug ---------------------------------------------------------------
+    else if (path == "/weather_debug_on")
+    {
+        setWeatherDebugMode(true);
+        sendHeaders(client, "text/plain");
+        client.print("Weather debug on - cycling through conditions");
+    }
+    else if (path == "/weather_debug_off")
+    {
+        setWeatherDebugMode(false);
+        sendHeaders(client, "text/plain");
+        client.print("Weather debug off");
+    }
+    else if (path == "/weather_debug_next")
+    {
+        advanceDebugWeather();
+        sendHeaders(client, "text/plain");
+        client.print(getDebugWeatherInfo());
+    }
+    else if (path == "/weather_debug_status")
+    {
+        sendHeaders(client, "text/plain");
+        client.print(getDebugWeatherInfo());
+    }
+
+    // ---- Spotify sign-in ---------------------------------------------------------------
+    else if (path == "/spotify_auth")
+    {
+        sendHeaders(client, "text/plain");
+        client.println("Spotify Auth URL: " + getSpotifyAuthURL());
+    }
+    else if (path == "/spotify_token")
+    {
+        setSpotifyTokens(getParam(query, "access"), getParam(query, "refresh"));
+        sendHeaders(client, "text/plain");
+        client.println("Spotify tokens set successfully");
+    }
+    else if (path == "/spotify_url")
+    {
+        sendHeaders(client, "text/plain");
+        handleSpotifyRedirect(client, request);
+    }
+
+    // ---- Microsoft Teams sign-in -------------------------------------------------------
+    else if (path == "/msgraph_auth")
+    {
+        sendHeaders(client, "text/html; charset=UTF-8");
+        handleMsGraphAuth(client, request);
+    }
+    else if (path == "/msgraph_code")
+    {
+        sendHeaders(client, "text/html; charset=UTF-8");
+        handleMsGraphCode(client, request);
+    }
+    else
+    {
+        sendHeaders(client, "text/plain", "404 Not Found");
+        client.print("Not found");
+    }
+}
+
+// ============================================================================
+// Spotify / Microsoft sign-in flows (unchanged pages)
+// ============================================================================
 
 // helper function to extract a parameter value from the request
 String extractCodeFromURL(String url) {
@@ -101,79 +439,8 @@ String extractCodeFromURL(String url) {
     return "";
 }
 
-void processRequest(WiFiClient client, String request)
+void handleSpotifyRedirect(WiFiClient& client, const String& request)
 {
-    Serial.println("DEBUG: Received request: " + request);
-
-    // Send headers
-    client.println("HTTP/1.1 200 OK");
-    client.println("Content-Type: text/html; charset=UTF-8");
-    client.println("Connection: close");
-    client.println();
-
-    // Route requests
-    if (request.indexOf("GET / ") >= 0)
-    {
-        sendControlPage(client);
-    }
-    else if (request.indexOf("GET /color?c=") >= 0)
-    {
-        int colorIndex = extractParameter(request, "c=");
-        showSolidColor(colorIndex);
-        client.println("Color changed");
-    }
-    else if (request.indexOf("GET /text?msg=") >= 0)
-    {
-        String message = extractString(request, "msg=");
-        showScrollingText(message);
-        client.println("Text set: " + message);
-    }
-    else if (request.indexOf("GET /widget?w=") >= 0)
-    {
-        int widgetType = extractParameter(request, "w=");
-        setWidget((WidgetType)widgetType);
-        client.println("Widget changed");
-    }
-        // Weather debug routes
-    else if (request.indexOf("GET /weather_debug_on") >= 0) {
-        setWeatherDebugMode(true);
-        client.println("Weather debug mode enabled - cycling through conditions");
-    }
-    else if (request.indexOf("GET /weather_debug_off") >= 0) {
-        setWeatherDebugMode(false);
-        client.println("Weather debug mode disabled");
-    }
-    else if (request.indexOf("GET /weather_debug_next") >= 0) {
-        advanceDebugWeather();
-        client.println("Advanced to next debug weather condition");
-    }
-    else if (request.indexOf("GET /weather_debug_status") >= 0) {
-        client.println(getDebugWeatherInfo());
-    }
-        // Spotify routes
-    else if (request.indexOf("GET /spotify_auth") >= 0) {
-        String authURL = getSpotifyAuthURL();
-        client.println("Spotify Auth URL: " + authURL);
-        client.println("Visit this URL to authorize the app, then use /spotify_token to set tokens");
-    }
-    else if (request.indexOf("GET /spotify_token?access=") >= 0) {
-        String accessToken = extractString(request, "access=");
-        String refreshToken = extractString(request, "refresh=");
-        setSpotifyTokens(accessToken, refreshToken);
-        client.println("Spotify tokens set successfully");
-    }
-//    else if (request.indexOf("GET /spotify_code?code=") >= 0) {
-//        String authCode = extractString(request, "code=");
-//        Serial.println("Received authorization code: " + authCode);
-//
-//        if (exchangeCodeForTokens(authCode)) {
-//            client.println("Success! Spotify tokens obtained and saved.");
-//            client.println("You can now select the Spotify widget.");
-//        } else {
-//            client.println("Failed to exchange authorization code for tokens.");
-//        }
-//    }
-    else if (request.indexOf("GET /spotify_url?url=") >= 0) {
         String fullURL = extractString(request, "url=");
 
         // URL decode the input
@@ -201,9 +468,10 @@ void processRequest(WiFiClient client, String request)
             client.println("Please make sure you're pasting the full redirect URL that contains '?code='");
             client.println("Example: https://spotify.com/?code=AQC1234567890...");
         }
-    }
-    // Microsoft Graph (Teams) authorization endpoint
-    else if (request.indexOf("GET /msgraph_auth") >= 0) {
+}
+
+void handleMsGraphAuth(WiFiClient& client, const String& request)
+{
         String authURL = getMsGraphAuthURL();
         client.println("<!DOCTYPE html>");
         client.println("<html><head><title>Microsoft Graph Authorization</title>");
@@ -266,9 +534,10 @@ void processRequest(WiFiClient client, String request)
 
         client.println("</div>");
         client.println("</body></html>");
-    }
-    // Handle Microsoft Graph authorization code
-    else if (request.indexOf("GET /msgraph_code") >= 0) {
+}
+
+void handleMsGraphCode(WiFiClient& client, const String& request)
+{
         String authCode = "";
 
         // Check if code was provided directly
@@ -334,220 +603,4 @@ void processRequest(WiFiClient client, String request)
         }
         client.println("</div>");
         client.println("</body></html>");
-    }
-    else {
-        Serial.println("DEBUG: Unknown command: " + request);
-        client.println("Unknown command");
-    }
-}
-
-void sendControlPage(WiFiClient client)
-{
-    client.println("<!DOCTYPE html>");
-    client.println("<html>");
-    client.println("<head>");
-    client.println("<title>LED Matrix Control</title>");
-    client.println("<style>");
-    client.println("body { font-family: Arial; margin: 20px; background: #222; color: #fff; }");
-    client.println("h1 { color: #4CAF50; }");
-    client.println("button { padding: 10px 20px; margin: 5px; font-size: 16px; border: none; border-radius: 5px; cursor: pointer; }");
-    client.println(".color-btn { width: 50px; height: 50px; margin: 3px; border: 2px solid #666; }");
-    client.println(".control-btn { background: #4CAF50; color: white; }");
-    client.println(".control-btn:hover { background: #45a049; }");
-    client.println(".holiday-btn { background: #C62828; color: white; }");
-    client.println(".holiday-btn:hover { background: #B71C1C; }");
-    client.println(".widget-btn { background: #2196F3; color: white; }");
-    client.println(".widget-btn:hover { background: #1976D2; }");
-    client.println(".debug-btn { background: #9C27B0; color: white; }");
-    client.println(".debug-btn:hover { background: #7B1FA2; }");
-    client.println(".spotify-btn { background: #1DB954; color: white; }");
-    client.println(".spotify-btn:hover { background: #1AAE4C; }");
-    client.println("input[type='text'] { padding: 8px; font-size: 16px; width: 200px; border: 1px solid #666; border-radius: 4px; background: #444; color: #fff; }");
-    client.println("select { padding: 8px; font-size: 16px; border: 1px solid #666; border-radius: 4px; background: #444; color: #fff; }");
-    client.println(".section { margin: 20px 0; padding: 15px; background: #333; border-radius: 8px; box-shadow: 0 2px 4px rgba(0,0,0,0.3); }");
-    client.println("</style>");
-    client.println("</head>");
-    client.println("<body>");
-
-    client.println("<h1>🎨 LED Matrix Control Panel</h1>");
-
-    // Screen Section - every option takes over the whole matrix
-    client.println("<div class='section'>");
-    client.println("<h3>Screen:</h3>");
-    client.println("<button class='widget-btn' onclick='setWidget(1)'>🕒 Clock</button>");
-    client.println("<button class='widget-btn' onclick='setWidget(2)'>🌤️ Weather</button>");
-    client.println("<button class='widget-btn' onclick='setWidget(3)'>💬 Teams</button>");
-    client.println("<button class='widget-btn' onclick='setWidget(4)'>📈 Stocks</button>");
-    client.println("<button class='spotify-btn' onclick='setWidget(5)'>🎵 Spotify</button>");
-    client.println("<button class='holiday-btn' onclick='setWidget(6)'>🎄 Holiday</button>");
-    client.println("<button class='control-btn' onclick='setWidget(7)'>🌈 Rainbow</button>");
-    client.println("<button class='control-btn' onclick='setWidget(0)'>⚫ Off</button>");
-
-    client.println("<h4>Scrolling text:</h4>");
-    client.println("<input type='text' id='textInput' placeholder='Enter text to display' value='Hello Matrix!'>");
-    client.println("<button class='control-btn' onclick='setText()'>📝 Show Text</button>");
-
-    client.println("<h4>Solid color:</h4>");
-    client.println("<button class='color-btn' style='background: black' onclick='setColor(0)'></button>");
-    client.println("<button class='color-btn' style='background: red' onclick='setColor(1)'></button>");
-    client.println("<button class='color-btn' style='background: green' onclick='setColor(2)'></button>");
-    client.println("<button class='color-btn' style='background: blue' onclick='setColor(3)'></button>");
-    client.println("<button class='color-btn' style='background: yellow' onclick='setColor(4)'></button>");
-    client.println("<button class='color-btn' style='background: magenta' onclick='setColor(5)'></button>");
-    client.println("<button class='color-btn' style='background: cyan' onclick='setColor(6)'></button>");
-    client.println("<button class='color-btn' style='background: white' onclick='setColor(7)'></button>");
-    client.println("</div>");
-
-    // Weather Debug Section
-    client.println("<div class='section'>");
-    client.println("<h3>🌤️ Weather Debug Mode:</h3>");
-    client.println("<p>Test all weather conditions and animations:</p>");
-    client.println("<button class='debug-btn' onclick='enableWeatherDebug()'>🔄 Enable Auto-Cycle</button>");
-    client.println("<button class='debug-btn' onclick='nextWeatherDebug()'>⏭️ Next Condition</button>");
-    client.println("<button class='control-btn' onclick='disableWeatherDebug()'>⏹️ Disable Debug</button>");
-    client.println("<button class='widget-btn' onclick='checkDebugStatus()'>📊 Status</button>");
-    client.println("<div id='debugStatus' style='margin-top: 10px; padding: 10px; background: #444; border-radius: 4px;'>");
-    client.println("Debug status will appear here");
-    client.println("</div>");
-    client.println("</div>");
-
-    // Spotify Setup Section - UPDATED
-    client.println("<div class='section'>");
-    client.println("<h3>🎵 Spotify Setup:</h3>");
-    client.println("<p><strong>Step 1:</strong> Get authorization URL</p>");
-    client.println("<button class='spotify-btn' onclick='spotifyAuth()'>🔑 Get Auth URL</button>");
-    client.println("<div id='authUrlDisplay' style='margin: 10px 0; padding: 10px; background: #444; border-radius: 4px; word-break: break-all;'></div>");
-
-    client.println("<p><strong>Step 2:</strong> Visit the URL above, authorize, then paste the FULL redirect URL below</p>");
-    client.println("<label>Redirect URL (paste the complete URL you get redirected to):</label><br>");
-    client.println("<input type='text' id='redirectUrl' placeholder='https://spotify.com/?code=AQC1234567890...' style='width: 400px;'><br>");
-    client.println("<button class='control-btn' onclick='submitRedirectURL()'>🔄 Extract Code & Get Tokens</button>");
-
-    client.println("<p style='font-size: 12px; color: #888;'>");
-    client.println("💡 Tip: After clicking authorize on Spotify, you'll be redirected to a page that might show an error. ");
-    client.println("That's normal! Just copy the ENTIRE URL from your browser's address bar and paste it above.");
-    client.println("</p>");
-
-    client.println("<div id='spotifyStatus' style='margin-top: 10px; padding: 10px; background: #444; border-radius: 4px;'>");
-    client.println("Click 'Get Auth URL' to start setup");
-    client.println("</div>");
-
-    // Microsoft Teams Auth Section
-    client.println("<div class='section'>");
-    client.println("<h3>Microsoft Teams Integration:</h3>");
-    client.println("<button class='widget-btn' style='background:#0078d4;' onclick='window.location.href=\"/msgraph_auth\"'>🔑 Authorize Teams</button>");
-    client.println("<p>Connect to Microsoft Teams to display your presence status.</p>");
-    client.println("</div>");
-    client.println("</div>");
-
-
-    client.println("<script>");
-    client.println("function setColor(colorIndex) { fetch('/color?c=' + colorIndex); }");
-    client.println("function setText() { const text = document.getElementById('textInput').value; fetch('/text?msg=' + encodeURIComponent(text)); }");
-    client.println("function setWidget(w) { fetch('/widget?w=' + w); }");
-
-    // Weather debug functions
-    client.println("function enableWeatherDebug() { ");
-    client.println("  fetch('/weather_debug_on').then(r => r.text()).then(data => {");
-    client.println("    document.getElementById('debugStatus').innerHTML = data;");
-    client.println("    setTimeout(checkDebugStatus, 1000);");
-    client.println("  });");
-    client.println("}");
-
-    client.println("function disableWeatherDebug() { ");
-    client.println("  fetch('/weather_debug_off').then(r => r.text()).then(data => {");
-    client.println("    document.getElementById('debugStatus').innerHTML = data;");
-    client.println("  });");
-    client.println("}");
-
-    client.println("function nextWeatherDebug() { ");
-    client.println("  fetch('/weather_debug_next').then(r => r.text()).then(data => {");
-    client.println("    document.getElementById('debugStatus').innerHTML = data;");
-    client.println("    setTimeout(checkDebugStatus, 500);");
-    client.println("  });");
-    client.println("}");
-
-    client.println("function checkDebugStatus() { ");
-    client.println("  fetch('/weather_debug_status').then(r => r.text()).then(data => {");
-    client.println("    document.getElementById('debugStatus').innerHTML = data;");
-    client.println("  });");
-    client.println("}");
-
-    // Spotify functions
-
-    client.println("function spotifyAuth() {");
-    client.println("  fetch('/spotify_auth').then(r => r.text()).then(data => {");
-    client.println("    const url = data.split('Spotify Auth URL: ')[1].split('\\n')[0];");
-    client.println("    document.getElementById('authUrlDisplay').innerHTML = ");
-    client.println("      '<a href=\"' + url + '\" target=\"_blank\" style=\"color: #1DB954; text-decoration: none;\">🔗 Click here to authorize Spotify</a><br><small style=\"color: #888;\">' + url + '</small>';");
-    client.println("    document.getElementById('spotifyStatus').innerHTML = ");
-    client.println("      '1. Click the link above to authorize<br>2. Copy the complete redirect URL<br>3. Paste it in the text box below';");
-    client.println("  });");
-    client.println("}");
-
-    client.println("function submitRedirectURL() {");
-    client.println("  const url = document.getElementById('redirectUrl').value.trim();");
-    client.println("  if (url) {");
-    client.println("    if (url.includes('code=')) {");
-    client.println("      document.getElementById('spotifyStatus').innerHTML = 'Extracting code and exchanging for tokens...';");
-    client.println("      fetch('/spotify_url?url=' + encodeURIComponent(url))");
-    client.println("        .then(r => r.text()).then(data => {");
-    client.println("          document.getElementById('spotifyStatus').innerHTML = data.replace(/\\n/g, '<br>');");
-    client.println("          if (data.includes('Success!')) {");
-    client.println("            document.getElementById('redirectUrl').value = '';");
-    client.println("            document.getElementById('spotifyStatus').innerHTML += '<br><br>✅ <strong>Setup complete! You can now use the Spotify widget.</strong>';");
-    client.println("          }");
-    client.println("        });");
-    client.println("    } else {");
-    client.println("      document.getElementById('spotifyStatus').innerHTML = ");
-    client.println("        '❌ Error: The URL should contain \"code=\". Please make sure you\\'re pasting the full redirect URL from Spotify.';");
-    client.println("    }");
-    client.println("  } else {");
-    client.println("    document.getElementById('spotifyStatus').innerHTML = 'Please paste the redirect URL from Spotify';");
-    client.println("  }");
-    client.println("}");
-
-
-    client.println("// Auto-refresh debug status every 3 seconds when in debug mode");
-    client.println("setInterval(() => {");
-    client.println("  if (document.getElementById('debugStatus').innerHTML.includes('Debug:')) {");
-    client.println("    checkDebugStatus();");
-    client.println("  }");
-    client.println("}, 3000);");
-
-    client.println("</script>");
-
-    client.println("</body>");
-    client.println("</html>");
-}
-
-int extractParameter(String request, String param)
-{
-    int start = request.indexOf(param);
-    if (start >= 0)
-    {
-        start += param.length();
-        int end = request.indexOf(' ', start);
-        if (end < 0) end = request.indexOf('&', start);
-        if (end < 0) end = request.length();
-        return request.substring(start, end).toInt();
-    }
-    return 0;
-}
-
-String extractString(String request, String param)
-{
-    int start = request.indexOf(param);
-    if (start >= 0)
-    {
-        start += param.length();
-        int end = request.indexOf(' ', start);
-        if (end < 0) end = request.indexOf('&', start);
-        if (end < 0) end = request.length();
-        String value = request.substring(start, end);
-        value.replace("%20", " ");
-        value.replace("+", " ");
-        return value;
-    }
-    return "";
 }

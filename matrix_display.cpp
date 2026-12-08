@@ -1,6 +1,9 @@
 #include "matrix_display.h"
 #include "widgets.h"
 #include "config.h"
+#include "settings.h"
+#include "wifi_manager.h"
+#include <Fonts/TomThumb.h>
 
 // Color definitions
 uint16_t colors[] = {
@@ -30,8 +33,43 @@ void updateMatrixDisplay() {
   lastFrameUpdate = millis();
 
   matrix.fillScreen(0);
-  drawWidget(currentWidget);
+  if (isSetupMode()) {
+    drawSetupScreen();
+  } else {
+    tickPlaylist();
+    drawWidget(currentWidget);
+  }
   matrix.show();
+}
+
+// Shown while the setup hotspot is running: how to join it and where to go.
+//   WiFi setup
+//   LEDMATRIX        <- hotspot name
+//   matrix123        <- hotspot password
+//   192.168.4.1      <- page to open (small font)
+void drawSetupScreen() {
+  matrix.setTextWrap(false);
+  matrix.setTextSize(1);
+  matrix.setFont();
+
+  matrix.setTextColor(matrix.color565(255, 190, 0));
+  matrix.setCursor(2, 0);
+  matrix.print("WiFi setup");
+
+  matrix.setTextColor(matrix.color565(255, 255, 255));
+  matrix.setCursor(2, 9);
+  matrix.print(SETUP_AP_SSID);
+
+  matrix.setTextColor(matrix.color565(0, 200, 255));
+  matrix.setCursor(2, 17);
+  matrix.print(SETUP_AP_PASS);
+
+  // TomThumb is a 3x5 font (4 px per char); its cursor y is the baseline
+  matrix.setFont(&TomThumb);
+  matrix.setTextColor((millis() / 600) % 2 ? matrix.color565(0, 255, 80) : matrix.color565(0, 120, 40));
+  matrix.setCursor(2, 31);
+  matrix.print(SETUP_AP_IP);
+  matrix.setFont();
 }
 
 // ---- Full-screen animations --------------------------------------------------
@@ -82,16 +120,31 @@ void scrollText() {
 
 // ---- Web interface setters ---------------------------------------------------
 
+// Choose the color for the solid-color screen (saved with the settings)
+void setSolidColorIndex(int colorIndex) {
+  if (colorIndex < 0 || colorIndex >= 8) return;
+  settings.colorIndex = colorIndex;
+  currentColor = colors[colorIndex];
+}
+
+// Choose the text for the scrolling-text screen (saved with the settings)
+void setScreenText(const String& text) {
+  String t = text.substring(0, SCREEN_TEXT_MAX_LEN);
+  strncpy(settings.text, t.c_str(), SCREEN_TEXT_MAX_LEN);
+  settings.text[SCREEN_TEXT_MAX_LEN] = '\0';
+  displayText = t;
+  scrollPosition = WIDTH;
+}
+
 void showSolidColor(int colorIndex) {
-  if (colorIndex >= 0 && colorIndex < 8) {
-    currentColor = colors[colorIndex];
-    setWidget(WIDGET_SOLID_COLOR);
-    Serial.printf("Solid color: %s (0x%04X)\n", colorNames[colorIndex], currentColor);
-  }
+  if (colorIndex < 0 || colorIndex >= 8) return;
+  setSolidColorIndex(colorIndex);
+  setWidget(WIDGET_SOLID_COLOR);
+  Serial.printf("Solid color: %s (0x%04X)\n", colorNames[colorIndex], currentColor);
 }
 
 void showScrollingText(String text) {
-  displayText = text;
+  setScreenText(text);
   setWidget(WIDGET_TEXT);
   Serial.println("Scrolling text: " + displayText);
 }

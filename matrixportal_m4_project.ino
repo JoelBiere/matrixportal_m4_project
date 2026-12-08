@@ -3,11 +3,18 @@
 #include "web_server.h"
 #include "matrix_display.h"
 #include "widgets.h"
+#include "settings.h"
 #include "Arduino.h"
 #include <FreeRTOS_SAMD51.h>
+#include <Adafruit_SleepyDog.h>
 
 WiFiServer server(80);
 int wifiStatus = WL_IDLE_STATUS;
+
+// Updated by the network task every loop (and during long WiFi operations).
+// If it goes quiet for this long, the watchdog reboots the board.
+volatile uint32_t networkHeartbeat = 0;
+const uint32_t NETWORK_STALL_LIMIT_MS = 90000;
 
 // Display state used by the text / color / rainbow widgets
 String displayText = "Hello Matrix!";
@@ -27,8 +34,10 @@ void setup() {
 
     // Initialize hardware first
     initializeMatrix();
+    loadSettings();          // saved WiFi networks + screen/playlist choice
     initializeWidgets();
-    initializeWiFi();
+    applyScreenSettings();
+    initializeWiFi();        // saved networks -> credentials.cpp -> setup hotspot
     initializeWebServer();
 
     Serial.println("Hardware initialization complete!");
@@ -96,18 +105,32 @@ void displayTask(void *pvParameters) {
     uint32_t frameCount = 0;
     uint32_t lastStatsReport = 0;
 
+    // Hardware watchdog: the board reboots unless it's fed at least every
+    // ~16 s. We only feed it while the network task is still making progress,
+    // so a wedged WiFi chip (web page "not responding" forever) recovers on its own.
+    networkHeartbeat = millis();
+    Watchdog.enable(16000);
+
     while(1) {
         frameCount++;
 
         // Update display - this is always fast and never blocks
         updateMatrixDisplay();
 
-        // Report performance stats every 5 seconds
         uint32_t now = millis();
+        uint32_t networkSilentFor = now - networkHeartbeat;
+        if (networkSilentFor < NETWORK_STALL_LIMIT_MS) {
+            Watchdog.reset();
+        }
+
+        // Report performance stats every 5 seconds
         if (now - lastStatsReport > 5000) {
             float fps = frameCount / ((now - lastStatsReport) / 1000.0);
             Serial.printf("Display: %.1f FPS, Free heap: %d bytes\n",
                           fps, xPortGetFreeHeapSize());
+            if (networkSilentFor > 10000) {
+                Serial.printf("WARNING: network task silent for %lu s\n", networkSilentFor / 1000);
+            }
             frameCount = 0;
             lastStatsReport = now;
         }
@@ -128,33 +151,28 @@ void networkTask(void *pvParameters) {
 
     while(1) {
         TickType_t now = xTaskGetTickCount();
+        networkHeartbeat = millis();   // "still alive" for the watchdog
 
-        // WiFi connection maintenance (every 10 seconds)
+        // WiFi maintenance every 10 seconds: reconnect after drops, or from
+        // the setup hotspot periodically look for a known network again
         if ((now - lastWiFiCheck) > wifiCheckInterval) {
-            if (!isWiFiConnected()) {
-                Serial.println("Network: WiFi disconnected, attempting reconnection...");
-                handleWiFiReconnection();
-            }
+            maintainWiFi();
             lastWiFiCheck = now;
         }
 
-        // Only do network operations if WiFi is connected
+        // Widget data (weather, Spotify, Teams...) needs the internet.
+        // updateWidgets() keeps its own per-widget timers.
         if (isWiFiConnected()) {
-            // Use existing widget update logic - this handles all timing internally
-            // The updateWidgets() function already:
-            // - Checks if it's time to update each widget type
-            // - Only updates the currently active widget
-            // - Handles all the timing intervals (weather every 10 minutes, etc.)
-            // - Updates the global data structures (currentWeather, currentSpotifyTrack, etc.)
             updateWidgets();
+        }
 
-            // Handle web server requests (can block briefly)
+        // The web page works on your network and on the setup hotspot
+        if (webServerAvailable()) {
             handleWebClients();
         }
 
-        // Sleep for 500ms - updateWidgets() has its own timing logic
-        // so we don't need to check as frequently
-        vTaskDelay(pdMS_TO_TICKS(500));
+        // Short sleep so the web page stays snappy
+        vTaskDelay(pdMS_TO_TICKS(50));
     }
 }
 

@@ -11,13 +11,19 @@ extern WiFiServer server;
 void initializeWebServer();
 void handleWebClients();
 void handleWebClient(WiFiClient client);
-void processRequest(WiFiClient client, String request);
-void sendControlPage(WiFiClient client);
-int extractParameter(String request, String param);
-String extractString(String request, String param);
+void processRequest(WiFiClient client, String request, String body);
 
-// Helper function for URL extraction (used for auth codes)
+// Request helpers
+String urlDecode(const String& in);
+String getParam(const String& params, const String& key);   // from "a=1&b=2"
+int extractParameter(String request, String param);         // from a request line
+String extractString(String request, String param);         // from a request line
+
+// Sign-in flows for Spotify and Microsoft Teams
 String extractCodeFromURL(String url);
+void handleSpotifyRedirect(WiFiClient& client, const String& request);
+void handleMsGraphAuth(WiFiClient& client, const String& request);
+void handleMsGraphCode(WiFiClient& client, const String& request);
 
 // IP address to string converter (replacement for toString)
 String ipAddressToString(IPAddress ip);

@@ -7,19 +7,35 @@
 extern int wifiStatus;
 extern WiFiServer server;
 
-extern uint32_t lastWiFiCheck;
-extern uint32_t lastReconnectAttempt;
-extern bool reconnectionInProgress;
+// Setup hotspot shown when no known network is in range
+#define SETUP_AP_SSID "LEDMATRIX"
+#define SETUP_AP_PASS "matrix123"     // 8+ chars, WPA2; shown on the matrix
+#define SETUP_AP_IP   "192.168.4.1"
 
-// WiFi management functions
+struct ScannedNetwork {
+    String ssid;
+    int32_t rssi;
+    bool open;
+};
+
+// Boot: try saved networks (strongest first), then credentials.cpp, then
+// fall back to the setup hotspot.
 void initializeWiFi();
-void connectToWiFi(char *ssid, char *pass);
-void printWiFiStatus();
+
+// Called every few seconds from the network task: reconnects after drops,
+// and from setup mode periodically re-checks for a known network.
+void maintainWiFi();
+
 bool isWiFiConnected();
-void handleWiFiReconnection();
-void attemptReconnection();
-void showReconnectionSuccess();
-void scanNetworks();
+bool isSetupMode();              // running the setup hotspot
+bool webServerAvailable();       // connected, or hotspot up
+
+// Networks seen in the last scan (strongest first). rescan=true scans again
+// (only possible while not in setup mode).
+int getScannedNetworks(ScannedNetwork* out, int maxCount, bool rescan);
+
+String currentSsid();
+void printWiFiStatus();
 String getWiFiStatusString(int status);
 
 #endif

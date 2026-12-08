@@ -24,10 +24,13 @@ void resetHolidayAnimation();
 void drawSolidColor();
 
 // Web interface setters (pick a color / text, then show that widget)
+void setSolidColorIndex(int colorIndex);   // color for the solid-color screen
+void setScreenText(const String& text);    // text for the scrolling-text screen
 void showSolidColor(int colorIndex);
 void showScrollingText(String text);
 
 // Utility functions
 void showMatrixIPAddress();
+void drawSetupScreen();        // shown while the setup hotspot is running
 
 #endif

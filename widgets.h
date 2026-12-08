@@ -94,8 +94,13 @@ void drawStocksWidget(int x, int y, int width, int height);
 void drawSpotifyWidget(int x, int y, int width, int height);
 bool exchangeCodeForTokens(String authCode);
 
-// Widget setter
-void setWidget(WidgetType widget);
+// Screen selection
+void setWidget(WidgetType widget);        // pin one screen (stops the playlist)
+void startPlaylist();                     // rotate through settings.playlistMask
+void tickPlaylist();                      // call every frame; advances the rotation
+bool widgetInUse(WidgetType widget);      // showing now or in the active playlist
+void applyScreenSettings();               // apply saved settings at boot
+const char* widgetName(WidgetType widget);
 
 // Data update functions
 void updateWeatherData();

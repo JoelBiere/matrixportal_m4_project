@@ -2,6 +2,7 @@
 #include "widgets.h"
 #include "matrix_display.h"
 #include "clock.h"
+#include "settings.h"
 
 // Widget state variables
 WidgetType currentWidget = WIDGET_HOLIDAY;
@@ -80,28 +81,33 @@ void updateWidgets()
     // Keep the clock on NTP time (only talks to the WiFi chip when due)
     syncClock();
 
-    // Weather: every 10 minutes while the weather widget is showing.
+    // Weather: every 10 minutes while weather is showing or in the playlist.
     // The clock also needs it for the local time zone, so fetch it (at most
     // once a minute) until the offset is known, and every few hours after that.
     bool weatherDue = now - currentWeather.lastUpdate > 600000 || currentWeather.lastUpdate == 0;
     bool clockNeedsZone = needsTimezone() &&
                           (now - currentWeather.lastUpdate > 60000 || currentWeather.lastUpdate == 0);
-    if ((currentWidget == WIDGET_WEATHER && weatherDue) || clockNeedsZone)
+    if ((widgetInUse(WIDGET_WEATHER) && weatherDue) || clockNeedsZone)
     {
         updateWeatherData();
     }
 
-    // Only update teams data if teams widget is selected
-    if (currentWidget == WIDGET_TEAMS)
+    // Teams presence while Teams is showing or in the playlist.
+    // Attempts are rate-limited separately from successes: a failing fetch
+    // (not signed in, server down) must not retry on every loop pass.
+    static uint32_t lastTeamsAttempt = 0;
+    if (widgetInUse(WIDGET_TEAMS))
     {
-        if (now - currentTeams.lastUpdate > 30000)
+        if (now - currentTeams.lastUpdate > 30000 &&
+            (lastTeamsAttempt == 0 || now - lastTeamsAttempt > 30000))
         {
+            lastTeamsAttempt = now;
             updateTeamsData();
         }
     }
 
-    // Only update stock data if stock widget is selected
-    if (currentWidget == WIDGET_STOCKS)
+    // Stocks while showing or in the playlist
+    if (widgetInUse(WIDGET_STOCKS))
     {
         if (now - currentStock.lastUpdate > 60000)
         {
@@ -109,11 +115,14 @@ void updateWidgets()
         }
     }
 
-    // Only update Spotify data if Spotify widget is selected
-    if (currentWidget == WIDGET_SPOTIFY)
+    // Spotify while showing or in the playlist (same attempt rate limit)
+    static uint32_t lastSpotifyAttempt = 0;
+    if (widgetInUse(WIDGET_SPOTIFY))
     {
-        if (now - lastSpotifyUpdate > 10000 || lastSpotifyUpdate == 0)
+        if ((now - lastSpotifyUpdate > 10000 || lastSpotifyUpdate == 0) &&
+            (lastSpotifyAttempt == 0 || now - lastSpotifyAttempt > 10000))
         {
+            lastSpotifyAttempt = now;
             updateSpotifyData();
         }
     }
@@ -220,14 +229,105 @@ void updateStockData()
     Serial.println("Stock data updated");
 }
 
-void setWidget(WidgetType widget)
-{
-    if (widget < WIDGET_NONE || widget >= WIDGET_COUNT) return;
+// ---- Screen selection and playlist -------------------------------------------
 
-    // Restart animations from the beginning when they're selected
+static uint32_t lastPlaylistSwitch = 0;
+
+const char* widgetName(WidgetType widget)
+{
+    switch (widget)
+    {
+        case WIDGET_CLOCK:       return "Clock";
+        case WIDGET_WEATHER:     return "Weather";
+        case WIDGET_TEAMS:       return "Teams";
+        case WIDGET_STOCKS:      return "Stocks";
+        case WIDGET_SPOTIFY:     return "Spotify";
+        case WIDGET_HOLIDAY:     return "Holiday";
+        case WIDGET_RAINBOW:     return "Rainbow";
+        case WIDGET_TEXT:        return "Text";
+        case WIDGET_SOLID_COLOR: return "Color";
+        case WIDGET_NONE:
+        default:                 return "Off";
+    }
+}
+
+// Switch what's on screen without touching the mode (used by the playlist too)
+static void showWidget(WidgetType widget)
+{
+    // Restart animations from the beginning when they come up
     if (widget == WIDGET_HOLIDAY) resetHolidayAnimation();
     if (widget == WIDGET_TEXT) scrollPosition = WIDTH;
 
     currentWidget = widget;
-    Serial.println("Widget set to: " + String(widget));
+    lastPlaylistSwitch = millis();
+    Serial.println("Showing: " + String(widgetName(widget)));
+}
+
+static bool inPlaylist(int widget)
+{
+    return (settings.playlistMask >> widget) & 1;
+}
+
+// Pin one screen: it stays up until something else is chosen.
+void setWidget(WidgetType widget)
+{
+    if (widget < WIDGET_NONE || widget >= WIDGET_COUNT) return;
+    settings.mode = MODE_PINNED;
+    settings.pinnedWidget = widget;
+    showWidget(widget);
+}
+
+// Start rotating through the playlist from the first screen in it.
+void startPlaylist()
+{
+    settings.mode = MODE_CYCLE;
+    for (int w = 1; w < WIDGET_COUNT; w++)
+    {
+        if (inPlaylist(w))
+        {
+            showWidget((WidgetType)w);
+            return;
+        }
+    }
+    showWidget(WIDGET_NONE);   // empty playlist
+}
+
+// Called every frame from the display task: advance when the dwell time is up.
+void tickPlaylist()
+{
+    if (settings.mode != MODE_CYCLE || settings.playlistMask == 0) return;
+    if (millis() - lastPlaylistSwitch < (uint32_t)settings.dwellSeconds * 1000UL) return;
+
+    for (int step = 1; step <= WIDGET_COUNT; step++)
+    {
+        int w = (currentWidget + step) % WIDGET_COUNT;
+        if (w != WIDGET_NONE && inPlaylist(w))
+        {
+            showWidget((WidgetType)w);
+            return;
+        }
+    }
+}
+
+// True when a widget is on screen now or will come up in the rotation,
+// so the network task keeps its data fresh.
+bool widgetInUse(WidgetType widget)
+{
+    return currentWidget == widget || (settings.mode == MODE_CYCLE && inPlaylist(widget));
+}
+
+// Apply saved settings at boot.
+void applyScreenSettings()
+{
+    setSolidColorIndex(settings.colorIndex);
+    displayText = String(settings.text);
+
+    if (settings.mode == MODE_CYCLE)
+    {
+        startPlaylist();
+    }
+    else
+    {
+        setWidget((WidgetType)settings.pinnedWidget);
+    }
 }
