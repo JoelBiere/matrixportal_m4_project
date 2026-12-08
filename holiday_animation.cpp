@@ -4,9 +4,11 @@
 // Loop:
 //   1. RUN  - snow falls, a runner in a Santa hat sprints toward a checkered
 //             finish post, breaks the tape, confetti bursts, runner exits right.
-//   2. GIFT - a black "JD" gift box with a red ribbon drops in and bounces,
-//             then "HAPPY HOLIDAYS" scrolls in from the right and slides
-//             behind the box. Then the loop starts over.
+//   1. RUN  - the runner sprints through a two-post finish gate and breaks the
+//             yellow tape strung between the posts.
+//   2. GIFT - a round JD logo ornament (black disc, slanted white "JD",
+//             JD-yellow rim) drops in and bounces, then "HAPPY HOLIDAYS"
+//             scrolls in from the right and slides behind it. Loop.
 
 #include "matrix_display.h"
 
@@ -14,17 +16,20 @@ namespace {
 
 // ---- Colors --------------------------------------------------------------
 inline uint16_t rgb(uint8_t r, uint8_t g, uint8_t b) { return matrix.color565(r, g, b); }
+inline uint16_t jdYellow() { return matrix.color565(255, 200, 0); }   // store accent yellow
 
 // ---- Layout ----------------------------------------------------------------
 const int ZONE_TOP    = 0;                  // full screen
 const int GROUND_Y    = HEIGHT - 1;         // 31: snowy ground
-const int POST_X      = 52;                 // finish post (2 px wide)
+const int POST_L_X    = 42;                 // finish gate: left post (2 px wide)
+const int POST_R_X    = 55;                 //              right post
+const int GATE_TOP    = 15;                 // checkered crossbar rows 15-16
 const int TAPE_Y      = 24;
-const int TAPE_START  = 47;                 // tape runs from here to the post
-const int BOX_X       = 1;
-const int BOX_W       = 19;
-const int BOX_H       = 11;
-const int BOX_REST_Y  = GROUND_Y - BOX_H;   // 20
+const int TAPE_START  = POST_L_X + 2;       // tape spans the gap between posts
+const int TAPE_END    = POST_R_X - 1;
+const int BADGE_CX    = 10;                 // JD logo ornament: centre x
+const int BADGE_R     = 9;                  // radius (19 px across)
+const int BADGE_REST_CY = GROUND_Y - 1 - BADGE_R;   // 21: sits on the snow
 const int TEXT_Y      = 22;
 const char* GREETING  = "HAPPY HOLIDAYS";
 
@@ -163,23 +168,29 @@ void drawConfetti() {
     if (confetti[i].alive) px((int)confetti[i].x, (int)confetti[i].y, confetti[i].color);
 }
 
-// ---- Finish line ---------------------------------------------------------------
-void drawFinishPost() {
+// ---- Finish line: two checkered posts, crossbar on top, tape between --------
+void drawFinishGate() {
   uint16_t white = rgb(230, 230, 230);
   uint16_t dark  = rgb(40, 40, 40);
-  for (int y = 17; y < GROUND_Y; y++)
-    for (int x = POST_X; x < POST_X + 2; x++)
+  for (int y = GATE_TOP; y < GROUND_Y; y++) {
+    for (int i = 0; i < 2; i++) {
+      px(POST_L_X + i, y, ((POST_L_X + i + y) & 1) ? white : dark);
+      px(POST_R_X + i, y, ((POST_R_X + i + y) & 1) ? white : dark);
+    }
+  }
+  for (int y = GATE_TOP; y < GATE_TOP + 2; y++)
+    for (int x = POST_L_X; x < POST_R_X + 2; x++)
       px(x, y, ((x + y) & 1) ? white : dark);
 
-  uint16_t red = rgb(255, 0, 0);
+  uint16_t tape = jdYellow();
   if (!tapeBroken) {
-    for (int x = TAPE_START; x < POST_X; x++) px(x, TAPE_Y, red);
+    for (int x = TAPE_START; x <= TAPE_END; x++) px(x, TAPE_Y, tape);
   } else {
-    // Broken tape hangs off the post.
-    px(POST_X - 1, TAPE_Y, red);
-    px(POST_X - 1, TAPE_Y + 1, red);
-    px(POST_X - 2, TAPE_Y + 2, red);
-    px(POST_X - 2, TAPE_Y + 3, red);
+    // Each half of the broken tape hangs off its post.
+    px(TAPE_START, TAPE_Y, tape);     px(TAPE_START, TAPE_Y + 1, tape);
+    px(TAPE_START + 1, TAPE_Y + 2, tape); px(TAPE_START + 1, TAPE_Y + 3, tape);
+    px(TAPE_END, TAPE_Y, tape);       px(TAPE_END, TAPE_Y + 1, tape);
+    px(TAPE_END - 1, TAPE_Y + 2, tape);   px(TAPE_END - 1, TAPE_Y + 3, tape);
   }
 }
 
@@ -219,52 +230,57 @@ void drawRunner(int rx, int frame, bool celebrating) {
   }
 }
 
-// ---- Gift box ----------------------------------------------------------------------
-void drawGiftBox(int y, bool sparkle) {
-  uint16_t red  = rgb(220, 0, 0);
-  uint16_t gold = rgb(255, 190, 0);
+// ---- JD logo ornament ----------------------------------------------------------
+// Slanted bold "JD" like the logo: drawn upright, then each pair of rows is
+// shifted right the higher it is (italic). 1 = white pixel.
+const char* const JD_GLYPH[8] = {
+  ".##.####..",
+  ".##.##.##.",
+  ".##.##..##",
+  ".##.##..##",
+  ".##.##..##",
+  ".##.##..##",
+  "###.##.##.",
+  "##..####..",
+};
 
-  // Solid black block so the scrolling text disappears behind it.
-  rect(0, y - 3, BOX_X + BOX_W + 1, BOX_H + 3, 0);
+void drawJdBadge(int cy, bool sparkle) {
+  int cx = BADGE_CX;
+  // Black disc (also hides the greeting as it slides behind) with a yellow rim
+  rect(0, TEXT_Y, cx, 8, 0);                   // text lane left of the disc
+  matrix.fillCircle(cx, cy, BADGE_R, 0);
+  matrix.drawCircle(cx, cy, BADGE_R, jdYellow());
 
-  // Red ribbon border around the black JD block
-  for (int i = 0; i < BOX_W; i++) { px(BOX_X + i, y, red); px(BOX_X + i, y + BOX_H - 1, red); }
-  for (int j = 0; j < BOX_H; j++) { px(BOX_X, y + j, red); px(BOX_X + BOX_W - 1, y + j, red); }
+  // Ornament cap and hanging loop on top
+  uint16_t gold = rgb(200, 150, 0);
+  rect(cx - 2, cy - BADGE_R - 2, 5, 2, gold);
+  px(cx - 1, cy - BADGE_R - 3, gold); px(cx + 1, cy - BADGE_R - 3, gold);
+  px(cx, cy - BADGE_R - 4, gold);
 
-  // Bow on top
-  int cx = BOX_X + BOX_W / 2;
-  px(cx, y - 1, gold);
-  px(cx - 1, y - 1, red); px(cx + 1, y - 1, red);
-  px(cx - 2, y - 2, red); px(cx + 2, y - 2, red);
-  px(cx - 3, y - 2, red); px(cx + 3, y - 2, red);
-  px(cx - 2, y - 3, red); px(cx + 2, y - 3, red);
-
-  // "JD" in white, only once it's fully inside the animation zone
-  if (y + 2 >= ZONE_TOP) {
-    matrix.setTextSize(1);
-    matrix.setTextWrap(false);
-    matrix.setTextColor(rgb(255, 255, 255));
-    matrix.setCursor(BOX_X + 4, y + 2);
-    matrix.print("JD");
+  // Slanted white JD, 13 x 8, centred
+  uint16_t white = rgb(255, 255, 255);
+  int left = cx - 6, top = cy - 4;
+  for (int r = 0; r < 8; r++) {
+    int shift = 3 - r / 2;
+    for (int c = 0; JD_GLYPH[r][c]; c++)
+      if (JD_GLYPH[r][c] == '#') px(left + shift + c, top + r, white);
   }
 
-  if (sparkle) {
-    const int sx[] = { BOX_X + 1, BOX_X + BOX_W, BOX_X + BOX_W, cx + 5 };
-    const int sy[] = { y - 2,         y + 2,         y + BOX_H - 3, y - 3 };
-    int k = (millis() / 180) % 4;
-    px(sx[k], sy[k], gold);
+  if (sparkle) {                               // a glint travelling round the rim
+    float a = (millis() % 2400) / 2400.0f * 6.2832f;
+    px(cx + (int)roundf(BADGE_R * cosf(a)), cy + (int)roundf(BADGE_R * sinf(a)), white);
   }
 }
 
 void drawGreeting(int x) {
-  const uint16_t palette[] = { rgb(255, 30, 30), rgb(0, 200, 60), rgb(255, 255, 255) };
+  const uint16_t palette[] = { rgb(255, 30, 30), rgb(0, 200, 60), rgb(255, 255, 255), jdYellow() };
   matrix.setTextSize(1);
   matrix.setTextWrap(false);
   int n = 0;
   for (const char* p = GREETING; *p; p++, x += 6) {
     if (*p == ' ') continue;
     if (x > -6 && x < WIDTH) {
-      matrix.setTextColor(palette[n % 3]);
+      matrix.setTextColor(palette[n % 4]);
       matrix.setCursor(x, TEXT_Y);
       matrix.print(*p);
     }
@@ -311,13 +327,13 @@ void animateHoliday() {
     if (now - lastRunStep >= RUN_STEP_MS) {
       runnerX++;
       lastRunStep = now;
-      if (!tapeBroken && runnerX + 4 >= TAPE_START) {
+      if (!tapeBroken && runnerX + 4 >= TAPE_START + 3) {   // chest hits the tape
         tapeBroken = true;
-        spawnConfetti(TAPE_START + 2, TAPE_Y);
+        spawnConfetti((TAPE_START + TAPE_END) / 2, TAPE_Y);
       }
     }
 
-    drawFinishPost();
+    drawFinishGate();
     int frame = (runnerX / 3) & 1;
     drawRunner(runnerX, frame, tapeBroken);
     drawConfetti();
@@ -329,19 +345,21 @@ void animateHoliday() {
   // PHASE_GIFT
   uint32_t t = now - phaseStart;
 
-  int boxY;
+  // Ornament drops from above the screen, bounces once, then rests.
+  const int startCy = -BADGE_R - 5;
+  int cy;
   if (t < DROP_MS) {                               // fall with gravity
     float k = (float)t / DROP_MS;
-    boxY = (ZONE_TOP - BOX_H) + (int)((BOX_REST_Y - (ZONE_TOP - BOX_H)) * k * k);
+    cy = startCy + (int)((BADGE_REST_CY - startCy) * k * k);
   } else if (t < DROP_MS + BOUNCE_MS) {            // one small bounce
     float k = (float)(t - DROP_MS) / BOUNCE_MS;
-    boxY = BOX_REST_Y - (int)(3 * sinf(3.14159f * k));
+    cy = BADGE_REST_CY - (int)(3 * sinf(3.14159f * k));
   } else {
-    boxY = BOX_REST_Y;
+    cy = BADGE_REST_CY;
   }
 
   int textWidth = strlen(GREETING) * 6;
-  int textEndX = BOX_X - textWidth;                // fully hidden behind the box
+  int textEndX = BADGE_CX - textWidth;             // fully hidden behind the badge
   if (t >= TEXT_DELAY_MS) {
     int textX = WIDTH - (int)((t - TEXT_DELAY_MS) / TEXT_STEP_MS);
     if (textX > textEndX) drawGreeting(textX);
@@ -349,5 +367,5 @@ void animateHoliday() {
       startPhase(PHASE_RUN);
   }
 
-  drawGiftBox(boxY, t > DROP_MS + BOUNCE_MS);
+  drawJdBadge(cy, t > DROP_MS + BOUNCE_MS);
 }
