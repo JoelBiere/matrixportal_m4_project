@@ -3,18 +3,22 @@
 
 #include "hardware_config.h"
 
-// Widget types for upper quadrants
+// Every widget owns the full 64x32 panel. Data widgets and animations share
+// one list so the display (and later a playlist) can switch between them.
+// The numbers are what the web UI sends in /widget?w=N.
 enum WidgetType
 {
-    WIDGET_NONE = 0,
+    WIDGET_NONE = 0,         // blank screen
     WIDGET_CLOCK = 1,
     WIDGET_WEATHER = 2,
     WIDGET_TEAMS = 3,
     WIDGET_STOCKS = 4,
-    WIDGET_SPOTIFY = 5,     // NEW: Spotify now playing
-    WIDGET_STATUS = 6,
-    WIDGET_COUNTER = 7,
-    WIDGET_TEMPERATURE = 8,
+    WIDGET_SPOTIFY = 5,
+    WIDGET_HOLIDAY = 6,      // holiday finish-line animation
+    WIDGET_RAINBOW = 7,      // rainbow pattern
+    WIDGET_TEXT = 8,         // scrolling text (displayText)
+    WIDGET_SOLID_COLOR = 9,  // solid fill (currentColor)
+    WIDGET_COUNT
 };
 
 extern WidgetType currentWidget;
@@ -82,13 +86,12 @@ extern uint32_t lastSpotifyProgress;
 // Widget functions
 void initializeWidgets();
 void updateWidgets();
-void drawWidget(WidgetType widget, int x, int y, int width, int height);
+void drawWidget(WidgetType widget);  // draws the widget full screen
 void drawClockWidget(int x, int y, int width, int height);
 void drawWeatherWidget(int x, int y, int width, int height);
 void drawTeamsWidget(int x, int y, int width, int height);
 void drawStocksWidget(int x, int y, int width, int height);
 void drawSpotifyWidget(int x, int y, int width, int height);
-void resetWidgetZone(int x, int y, int width, int height);
 bool exchangeCodeForTokens(String authCode);
 
 // Widget setter
@@ -140,7 +143,7 @@ void advanceDebugWeather();
 String getDebugWeatherInfo();
 
 // Helper functions
-String formatTime(bool is24Hour);
+
 // Use getTeamsStatusColor from teams_widget.h instead of getStatusColor
 
 #endif

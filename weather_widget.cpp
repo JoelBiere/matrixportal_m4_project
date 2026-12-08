@@ -4,6 +4,7 @@
 #include "wifi_manager.h"
 #include <ArduinoJson.h>
 #include "hardware_config.h"
+#include "clock.h"
 
 // Animation state variables
 static uint32_t lastWeatherAnimation = 0;
@@ -258,6 +259,9 @@ bool parseWeatherJSON(String jsonString) {
     currentWeather.region = location["region"].as<String>();
     currentWeather.country = location["country"].as<String>();
 
+    // Local time zone for the clock (WeatherAPI locates the board by IP)
+    setClockFromWeather(location["localtime_epoch"].as<uint32_t>(), location["localtime"].as<String>());
+
     // Extract current weather data
     JsonObject current = doc["current"];
     if (current.isNull()) {
@@ -322,7 +326,7 @@ void drawWeatherWidget(int x, int y, int width, int height) {
     if (!currentWeather.dataValid) {
         // Show loading or error state
         matrix.fillRect(x, y, width, height, matrix.color565(32, 16, 0)); // Dark orange
-        matrix.setCursor(x, y + 4);
+        matrix.setCursor(x + 2, y + (height - 8) / 2);
         matrix.setTextColor(matrix.color565(255, 128, 0));
         matrix.setTextSize(1);
         matrix.print("Loading...");
@@ -391,12 +395,12 @@ void drawStars(int x, int y, int width, int height) {
 
     // Fixed star positions based on widget location
     int starPositions[][2] = {
-            {x + 8,  y + 2},
-            {x + 25, y + 1},
-            {x + 45, y + 3},
-            {x + 58, y + 2},
-            {x + 15, y + 4},
-            {x + 38, y + 5}
+            {x + 8,  y + 3},
+            {x + 25, y + 9},
+            {x + 45, y + 14},
+            {x + 58, y + 17},
+            {x + 15, y + 19},
+            {x + 38, y + 2}
     };
 
     for (int i = 0; i < 6; i++) {
@@ -414,16 +418,16 @@ void drawWeatherElements(int x, int y, int width, int height) {
     // Determine main weather elements to draw
     if (condition.indexOf("clear") >= 0 || condition.indexOf("sunny") >= 0) {
         if (currentWeather.isDay) {
-            drawAnimatedSun(x + width - 20, y + 2);
+            drawAnimatedSun(x + width - 12, y + 3);
         } else {
-            drawMoon(x + width - 16, y + 2);
+            drawMoon(x + width - 12, y + 3);
         }
     } else if (condition.indexOf("partly cloudy") >= 0 || condition.indexOf("partly") >= 0) {
         // Draw sun/moon with clouds
         if (currentWeather.isDay) {
-            drawAnimatedSun(x + width - 25, y + 1);
+            drawAnimatedSun(x + width - 16, y + 2);
         } else {
-            drawMoon(x + width - 20, y + 1);
+            drawMoon(x + width - 16, y + 2);
         }
         drawAnimatedClouds(x, y, width, height, false); // Light clouds
     } else if (condition.indexOf("cloudy") >= 0 || condition.indexOf("overcast") >= 0) {
@@ -444,9 +448,9 @@ void drawWeatherElements(int x, int y, int width, int height) {
     } else {
         // Default: just sun or moon
         if (currentWeather.isDay) {
-            drawAnimatedSun(x + width - 20, y + 2);
+            drawAnimatedSun(x + width - 12, y + 3);
         } else {
-            drawMoon(x + width - 16, y + 2);
+            drawMoon(x + width - 12, y + 3);
         }
     }
 }
@@ -455,22 +459,25 @@ void drawAnimatedSun(int x, int y) {
     uint16_t sunColor = matrix.color565(255, 255, 0); // Bright yellow
     uint16_t rayColor = matrix.color565(255, 215, 0); // Gold
 
-    // Draw sun center (3x3)
-    matrix.fillRect(x, y, 3, 3, sunColor);
+    // Sun body: 7x7 disc, (x, y) is its top-left corner
+    int cx = x + 3, cy = y + 3;
+    matrix.fillCircle(cx, cy, 3, sunColor);
 
-    // Draw animated sun rays
+    // Animated rays, alternating straight and diagonal
     if (sunRayFrame % 2 == 0) {
-        // Horizontal and vertical rays
-        matrix.drawPixel(x - 1, y + 1, rayColor); // Left
-        matrix.drawPixel(x + 3, y + 1, rayColor); // Right
-        matrix.drawPixel(x + 1, y - 1, rayColor); // Top
-        matrix.drawPixel(x + 1, y + 3, rayColor); // Bottom
+        matrix.drawFastHLine(cx - 6, cy, 2, rayColor); // Left
+        matrix.drawFastHLine(cx + 5, cy, 2, rayColor); // Right
+        matrix.drawFastVLine(cx, cy - 6, 2, rayColor); // Top
+        matrix.drawFastVLine(cx, cy + 5, 2, rayColor); // Bottom
     } else {
-        // Diagonal rays
-        matrix.drawPixel(x - 1, y, rayColor); // Top-left
-        matrix.drawPixel(x + 3, y, rayColor); // Top-right
-        matrix.drawPixel(x - 1, y + 2, rayColor); // Bottom-left
-        matrix.drawPixel(x + 3, y + 2, rayColor); // Bottom-right
+        matrix.drawPixel(cx - 4, cy - 4, rayColor);   // Top-left
+        matrix.drawPixel(cx + 4, cy - 4, rayColor);   // Top-right
+        matrix.drawPixel(cx - 4, cy + 4, rayColor);   // Bottom-left
+        matrix.drawPixel(cx + 4, cy + 4, rayColor);   // Bottom-right
+        matrix.drawPixel(cx - 5, cy - 5, rayColor);
+        matrix.drawPixel(cx + 5, cy - 5, rayColor);
+        matrix.drawPixel(cx - 5, cy + 5, rayColor);
+        matrix.drawPixel(cx + 5, cy + 5, rayColor);
     }
 }
 
@@ -478,13 +485,14 @@ void drawMoon(int x, int y) {
     uint16_t moonColor = matrix.color565(255, 255, 224); // Light yellow
     uint16_t craterColor = matrix.color565(200, 200, 180); // Slightly darker
 
-    // Draw moon (4x4 circle-ish)
-    matrix.fillRect(x, y + 1, 4, 2, moonColor);
-    matrix.fillRect(x + 1, y, 2, 4, moonColor);
+    // 7x7 full moon, (x, y) is its top-left corner
+    int cx = x + 3, cy = y + 3;
+    matrix.fillCircle(cx, cy, 3, moonColor);
 
-    // Add a few crater pixels
-    matrix.drawPixel(x + 1, y + 1, craterColor);
-    matrix.drawPixel(x + 2, y + 2, craterColor);
+    // A few craters
+    matrix.drawPixel(cx - 1, cy - 1, craterColor);
+    matrix.drawPixel(cx + 1, cy + 1, craterColor);
+    matrix.drawPixel(cx + 1, cy - 2, craterColor);
 }
 
 void drawAnimatedClouds(int x, int y, int width, int height, bool heavy) {
@@ -498,15 +506,15 @@ void drawAnimatedClouds(int x, int y, int width, int height, bool heavy) {
     int cloud2Pos = (cloudOffset * 3) % (width + 15) - 8;
 
     // Cloud 1 (upper)
-    drawCloudShape(x + cloud1Pos, y + 2, cloudColor);
+    drawCloudShape(x + cloud1Pos, y + 6, cloudColor);
 
     // Cloud 2 (lower, different speed)
-    drawCloudShape(x + cloud2Pos, y + 5, cloudColor);
+    drawCloudShape(x + cloud2Pos, y + 12, cloudColor);
 
     if (heavy) {
         // Add more cloud layers for heavy clouds
         int cloud3Pos = (cloudOffset) % (width + 8) - 3;
-        drawCloudShape(x + cloud3Pos, y + 4, cloudColor);
+        drawCloudShape(x + cloud3Pos, y + 9, cloudColor);
     }
 }
 
@@ -526,7 +534,7 @@ void drawAnimatedRain(int x, int y, int width, int height) {
 
     // Draw rain drops at different positions based on animation frame
     for (int i = 0; i < width; i += 4) {
-        int dropY = y + 8 + ((rainOffset + i) % 3);
+        int dropY = y + 15 + ((rainOffset + i) % 3) * 3;
         if (dropY < y + height - 1) {
             matrix.drawPixel(x + i + 1, dropY, rainColor);
             matrix.drawPixel(x + i + 2, dropY + 1, rainColor);
@@ -539,7 +547,7 @@ void drawAnimatedSnow(int x, int y, int width, int height) {
 
     // Draw snowflakes falling at different rates
     for (int i = 0; i < width; i += 6) {
-        int flakeY = y + 6 + ((rainOffset + i / 2) % 4);
+        int flakeY = y + 15 + ((rainOffset + i / 2) % 4) * 2;
         if (flakeY < y + height - 1) {
             matrix.drawPixel(x + i + 2, flakeY, snowColor);
             // Add some sparkle effect
@@ -556,10 +564,9 @@ void drawLightning(int x, int y, int width, int height) {
     if (sunRayFrame == 0) {
         uint16_t lightningColor = matrix.color565(255, 255, 255);
         // Draw simple lightning bolt
-        matrix.drawPixel(x + width / 2, y + 6, lightningColor);
-        matrix.drawPixel(x + width / 2 + 1, y + 7, lightningColor);
-        matrix.drawPixel(x + width / 2, y + 8, lightningColor);
-        matrix.drawPixel(x + width / 2 - 1, y + 9, lightningColor);
+        matrix.drawLine(x + width / 2 + 1, y + 13, x + width / 2 - 1, y + 17, lightningColor);
+        matrix.drawLine(x + width / 2 - 1, y + 17, x + width / 2 + 2, y + 17, lightningColor);
+        matrix.drawLine(x + width / 2 + 2, y + 17, x + width / 2, y + 22, lightningColor);
     }
 }
 
@@ -582,7 +589,7 @@ void drawWeatherBackground(int x, int y, int width, int height) {
             lightSky = matrix.color565(86, 86, 87);
         }
         matrix.fillRect(x, y, width, height, bgColor);
-        matrix.fillRect(x, y, width, 3, lightSky);
+        matrix.fillRect(x, y, width, height / 4, lightSky);
     } else {
         // Night: Dark blue to purple gradient
         bgColor = matrix.color565(20, 1, 54); // Midnight blue
@@ -590,7 +597,7 @@ void drawWeatherBackground(int x, int y, int width, int height) {
 
         // Add purple tint at top
         uint16_t darkPurple = matrix.color565(25, 25, 112);
-        matrix.fillRect(x, y, width, 4, darkPurple);
+        matrix.fillRect(x, y, width, height / 4, darkPurple);
 
         // Draw some stars
         drawStars(x, y, width, height);
@@ -626,20 +633,26 @@ void drawWeatherText(int x, int y, int width, int height) {
         }
     }
 
-    // Temperature in upper left with adaptive color
-    matrix.setCursor(x + 1, y);
-    matrix.setTextColor(tempColor);
-    matrix.setTextSize(1);
-    matrix.print(String(currentWeather.temperature) + "F");
+    matrix.setTextWrap(false);
 
-    // Location on bottom line with adaptive color
-    matrix.setCursor(x + 1, y + height - 7);
+    // Temperature, large, upper left
+    matrix.setCursor(x + 1, y + 1);
+    matrix.setTextColor(tempColor);
+    matrix.setTextSize(2);
+    matrix.print(String(currentWeather.temperature));
+    // Small degree mark + F after the number
+    int tempWidth = String(currentWeather.temperature).length() * 12;
+    matrix.setTextSize(1);
+    matrix.drawCircle(x + 2 + tempWidth, y + 2, 1, tempColor);
+    matrix.setCursor(x + 5 + tempWidth, y + 1);
+    matrix.print("F");
+
+    // Location on the bottom line (6 px per char, 10 chars fit in 64 px)
+    matrix.setCursor(x + 1, y + height - 8);
     matrix.setTextColor(locationColor);
     String displayLocation = currentWeather.location;
-    // word length + 1 is spaces - each char is 5 pixels wide
-    // I have 64 pixels wide, so 10 characters max
     if (displayLocation.length() > 10) {
-        displayLocation = displayLocation.substring(0, 10) + "...";
+        displayLocation = displayLocation.substring(0, 10);
     }
     matrix.print(displayLocation);
 }

@@ -34,6 +34,7 @@ set(SOURCES
         web_server.cpp
         matrix_display.cpp
         holiday_animation.cpp
+        clock.cpp
         widgets.cpp
         credentials.cpp
         weather_widget.cpp
@@ -46,7 +47,6 @@ set(SOURCES
 set(HEADERS
         config.h
         credentials.h
-        display_modes.h
         hardware_config.h
         matrix_display.h
         web_server.h

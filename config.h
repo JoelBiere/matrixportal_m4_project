@@ -5,7 +5,6 @@
 #include "hardware_config.h"
 #include "wifi_manager.h"
 #include "web_server.h"
-#include "display_modes.h"
 #include "widgets.h"
 
 // Global configuration constants

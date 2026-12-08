@@ -1,5 +1,6 @@
-// Holiday finish-line animation for the animation zone (y = 15..31).
+// Holiday finish-line animation, full screen (64x32).
 //
+// A string of twinkling holiday lights hangs across the top the whole time.
 // Loop:
 //   1. RUN  - snow falls, a runner in a Santa hat sprints toward a checkered
 //             finish post, breaks the tape, confetti bursts, runner exits right.
@@ -15,7 +16,7 @@ namespace {
 inline uint16_t rgb(uint8_t r, uint8_t g, uint8_t b) { return matrix.color565(r, g, b); }
 
 // ---- Layout ----------------------------------------------------------------
-const int ZONE_TOP    = ANIMATION_ZONE_Y;   // 15
+const int ZONE_TOP    = 0;                  // full screen
 const int GROUND_Y    = HEIGHT - 1;         // 31: snowy ground
 const int POST_X      = 52;                 // finish post (2 px wide)
 const int TAPE_Y      = 24;
@@ -91,6 +92,36 @@ void drawGround() {
   for (int x = 0; x < WIDTH; x++) {
     // Slightly uneven snow: brighter every few pixels.
     px(x, GROUND_Y, (x % 5 == 0) ? rgb(220, 220, 240) : rgb(130, 130, 150));
+  }
+}
+
+// ---- Holiday lights strung across the top -----------------------------------
+void drawLights() {
+  const int SPAN = 16;  // one droop of wire every 16 px
+  uint16_t wire = rgb(30, 60, 30);
+  const uint16_t bulbs[] = {
+    rgb(255, 0, 0), rgb(0, 220, 0), rgb(255, 170, 0), rgb(0, 90, 255)
+  };
+
+  // Wire: a shallow curve that sags 3 px in the middle of each span
+  for (int x = 0; x < WIDTH; x++) {
+    int d = (x % SPAN) - SPAN / 2;                // -8 .. 7
+    int sag = 3 - (d * d * 3) / ((SPAN / 2) * (SPAN / 2));
+    px(x, 1 + sag, wire);
+  }
+
+  // Bulbs hang under the wire every 4 px and twinkle in a chase pattern
+  int phase = (millis() / 400) % 4;
+  for (int i = 0, x = 2; x < WIDTH; x += 4, i++) {
+    int d = (x % SPAN) - SPAN / 2;
+    int sag = 3 - (d * d * 3) / ((SPAN / 2) * (SPAN / 2));
+    uint16_t c = bulbs[i % 4];
+    bool dim = ((i + phase) % 4) == 0;
+    if (dim) {
+      c = ((c >> 2) & 0x39E7);                    // quarter brightness
+    }
+    px(x, 2 + sag, c);
+    px(x, 3 + sag, c);
   }
 }
 
@@ -274,6 +305,7 @@ void animateHoliday() {
 
   drawSnow();
   drawGround();
+  drawLights();
 
   if (phase == PHASE_RUN) {
     if (now - lastRunStep >= RUN_STEP_MS) {

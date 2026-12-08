@@ -112,28 +112,22 @@ uint16_t getTeamsStatusColor(String status) {
 
 // Enhanced Teams widget drawing
 void drawTeamsWidget(int x, int y, int width, int height) {
-    // Background based on status color but dimmed
-    uint16_t bgColor = matrix.color565(
-        ((currentTeams.statusColor >> 11) & 0x1F) >> 2, // Dimmed red
-        ((currentTeams.statusColor >> 5) & 0x3F) >> 2, // Dimmed green
-        (currentTeams.statusColor & 0x1F) >> 2         // Dimmed blue
-    );
+    uint16_t color = currentTeams.statusColor;
 
-    // Clear widget area
-    matrix.fillRect(x, y, width, height, matrix.color565(0, 0, 0));
+    // Big presence dot, centered in the top part of the panel
+    int cx = x + width / 2;
+    int cy = y + 10;
+    matrix.fillCircle(cx, cy, 8, color);
+    matrix.drawCircle(cx, cy, 9, matrix.color565(60, 60, 60));
 
-    // Draw presence icon
-    drawPresenceIcon(x + 2, y + 3, currentTeams.statusColor);
-
-    // Show status text
-    matrix.setCursor(x + 10, y + 8);
-    matrix.setTextColor(currentTeams.statusColor);
-    matrix.setTextSize(1);
-
-    // Format status text for display
-    String displayText = currentTeams.status;
-    if (displayText.length() > 12) {
-        displayText = displayText.substring(0, 12);
+    // Status text, centered along the bottom (10 chars max = 60 px)
+    String label = currentTeams.status;
+    if (label.length() > 10) {
+        label = label.substring(0, 10);
     }
-    matrix.print(displayText);
+    matrix.setTextWrap(false);
+    matrix.setTextSize(1);
+    matrix.setTextColor(color);
+    matrix.setCursor(x + (width - (int)label.length() * 6) / 2, y + height - 8);
+    matrix.print(label);
 }

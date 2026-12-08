@@ -2,7 +2,6 @@
 #define WEB_SERVER_H
 
 #include <WiFiNINA.h>
-#include "display_modes.h"
 #include "widgets.h"
 
 // Web server object

@@ -2,16 +2,13 @@
 #define MATRIX_DISPLAY_H
 
 #include "hardware_config.h"
-#include "display_modes.h"
 #include <WiFiNINA.h>
 
 // Global variables
 extern Adafruit_Protomatter matrix;
-extern AnimationType currentAnimation;
 extern String displayText;
 extern uint16_t currentColor;
 extern int scrollPosition;
-extern uint32_t lastUpdate;
 extern int patternFrame;
 
 // Matrix management
@@ -19,26 +16,18 @@ void initializeMatrix();
 void testMatrix();
 void updateMatrixDisplay();
 
-// Animation zone functions (y=15-31)
-void updateAnimationZone();
+// Full-screen animations (each one draws the whole 64x32 panel)
 void animatePattern();
 void scrollText();
-void animateTruck();
 void animateHoliday();
 void resetHolidayAnimation();
 void drawSolidColor();
 
-// Web interface setters
-void setAnimation(AnimationType animation);
-void setAnimationColor(int colorIndex);
-void setAnimationPattern();
-void setAnimationText(String text);
-void setTruckAnimation();
-void setHolidayAnimation();
-void clearAnimationZone();
+// Web interface setters (pick a color / text, then show that widget)
+void showSolidColor(int colorIndex);
+void showScrollingText(String text);
 
 // Utility functions
 void showMatrixIPAddress();
-void drawCompanyLogo(int x, int y);
 
 #endif

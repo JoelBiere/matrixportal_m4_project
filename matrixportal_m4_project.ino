@@ -9,12 +9,10 @@
 WiFiServer server(80);
 int wifiStatus = WL_IDLE_STATUS;
 
-// Animation and display state variables
-AnimationType currentAnimation = ANIMATION_HOLIDAY;
+// Display state used by the text / color / rainbow widgets
 String displayText = "Hello Matrix!";
 uint16_t currentColor = 0;
 int scrollPosition = WIDTH;
-uint32_t lastUpdate = 0;
 int patternFrame = 0;
 
 // Forward declarations for FreeRTOS tasks

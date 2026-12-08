@@ -308,61 +308,55 @@ void drawSpotifyWidget(int x, int y, int width, int height) {
     if (!currentSpotifyTrack.dataValid) {
         // Show loading state with Spotify green
         matrix.fillRect(x, y, width, height, matrix.color565(0, 20, 10)); // Dark green
-        matrix.setCursor(x + 2, y + 4);
-        matrix.setTextColor(matrix.color565(30, 215, 96)); // Spotify green
+        matrix.setTextWrap(false);
         matrix.setTextSize(1);
+        matrix.setCursor(x + 2, y + (height - 8) / 2);
+        matrix.setTextColor(matrix.color565(30, 215, 96)); // Spotify green
         matrix.print("Spotify...");
         return;
     }
 
-    // Clean background - dark but not black
+    // Full-screen layout (64x32):
+    //   rows  1-8   play/pause icon + track name
+    //   rows 12-18  artist
+    //   rows 21-27  album
+    //   row  30     progress bar
     uint16_t bgColor = currentSpotifyTrack.isPlaying ?
                        matrix.color565(5, 15, 5) :      // Very dark green if playing
                        matrix.color565(15, 10, 5);      // Dark warm color if paused
-
     matrix.fillRect(x, y, width, height, bgColor);
 
-    // Progress bar at top (y=0)
-    if (currentSpotifyTrack.durationMs > 0) {
-        drawSpotifyProgressBar(x, 0, width, currentSpotifyTrack.progressMs, currentSpotifyTrack.durationMs);
-    }
-
-    // Play/pause indicator
     uint16_t statusColor = currentSpotifyTrack.isPlaying ?
                            matrix.color565(30, 215, 96) :   // Spotify green
                            matrix.color565(255, 100, 100);  // Light red for paused
 
-    if (currentSpotifyTrack.isPlaying) {
-        drawPlayingBars(x + 1, y + 3, statusColor);
-    } else {
-        // Pause symbol - two vertical bars
-        matrix.fillRect(x + 1, y + 4, 2, 6, statusColor);
-        matrix.fillRect(x + 4, y + 4, 2, 6, statusColor);
-    }
-
-    // BOUNDARY PROTECTION: Clear text area first to prevent overflow into play/pause area
-    matrix.fillRect(x + 8, y + 1, width - 8, 8, bgColor);   // Clear track name area
-    matrix.fillRect(x + 8, y + 9, width - 8, 6, bgColor);   // Clear artist name area
-
-    // Track name - WHITE and SIZE 1 (exactly like your global scrollText)
     matrix.setTextWrap(false);
-
-    // Track name - let it scroll normally, matrix will clip at boundaries
-//    matrix.setCursor(x + 8 + spotifyTitleScroll, y + 1);
-    matrix.setCursor(x + 8, y + 1);
-
-    matrix.setTextColor(matrix.color565(255, 255, 255)); // Pure white
     matrix.setTextSize(1);
+
+    // Track name first; the icon is drawn after so long titles can't cover it
+    matrix.setTextColor(matrix.color565(255, 255, 255));
+    matrix.setCursor(x + 8, y + 1);
     matrix.print(currentSpotifyTrack.trackName);
 
-    // Artist name - let it scroll normally, matrix will clip at boundaries
-    matrix.setTextWrap(false);
-//    matrix.setCursor(x + 8 + spotifyArtistScroll, y + 9);
-    matrix.setCursor(x + 8, y + 9);
+    if (currentSpotifyTrack.isPlaying) {
+        drawPlayingBars(x + 1, y + 1, statusColor);
+    } else {
+        matrix.fillRect(x, y, 7, 9, bgColor);
+        matrix.fillRect(x + 1, y + 2, 2, 6, statusColor);  // Pause symbol
+        matrix.fillRect(x + 4, y + 2, 2, 6, statusColor);
+    }
 
-    matrix.setTextColor(matrix.color565(102, 95, 95)); // Darker gray
-    matrix.setTextSize(1);
+    matrix.setTextColor(matrix.color565(170, 170, 170));
+    matrix.setCursor(x + 1, y + 12);
     matrix.print(currentSpotifyTrack.artistName);
+
+    matrix.setTextColor(matrix.color565(90, 85, 85));
+    matrix.setCursor(x + 1, y + 21);
+    matrix.print(currentSpotifyTrack.albumName);
+
+    if (currentSpotifyTrack.durationMs > 0) {
+        drawSpotifyProgressBar(x, y + height - 2, width, currentSpotifyTrack.progressMs, currentSpotifyTrack.durationMs);
+    }
 }
 
 void drawPlayingBars(int x, int y, uint16_t color) {
