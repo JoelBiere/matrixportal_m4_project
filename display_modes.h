@@ -7,7 +7,8 @@ enum AnimationType {
   ANIMATION_SOLID_COLOR = 1,
   ANIMATION_PATTERN = 2,
   ANIMATION_SCROLLING_TEXT = 3,
-  ANIMATION_TRUCK = 4
+  ANIMATION_TRUCK = 4,
+  ANIMATION_HOLIDAY = 5
 };
 
 // Legacy enum for compatibility (can be removed later)

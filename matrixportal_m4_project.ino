@@ -10,7 +10,7 @@ WiFiServer server(80);
 int wifiStatus = WL_IDLE_STATUS;
 
 // Animation and display state variables
-AnimationType currentAnimation = ANIMATION_TRUCK;
+AnimationType currentAnimation = ANIMATION_HOLIDAY;
 String displayText = "Hello Matrix!";
 uint16_t currentColor = 0;
 int scrollPosition = WIDTH;

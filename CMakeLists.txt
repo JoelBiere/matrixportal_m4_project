@@ -33,6 +33,7 @@ set(SOURCES
         wifi_manager.cpp
         web_server.cpp
         matrix_display.cpp
+        holiday_animation.cpp
         widgets.cpp
         credentials.cpp
         weather_widget.cpp

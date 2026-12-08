@@ -24,6 +24,8 @@ void updateAnimationZone();
 void animatePattern();
 void scrollText();
 void animateTruck();
+void animateHoliday();
+void resetHolidayAnimation();
 void drawSolidColor();
 
 // Web interface setters
@@ -32,6 +34,7 @@ void setAnimationColor(int colorIndex);
 void setAnimationPattern();
 void setAnimationText(String text);
 void setTruckAnimation();
+void setHolidayAnimation();
 void clearAnimationZone();
 
 // Utility functions

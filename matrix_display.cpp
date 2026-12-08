@@ -61,6 +61,9 @@ void updateAnimationZone() {
   case ANIMATION_SCROLLING_TEXT:
     scrollText();
     break;
+  case ANIMATION_HOLIDAY:
+    animateHoliday();
+    break;
   case ANIMATION_TRUCK:
     animateTruck();
     break;
@@ -320,6 +323,12 @@ void setTruckAnimation() {
   currentAnimation = ANIMATION_TRUCK;
   truckPosition = WIDTH;
   Serial.println("Truck animation activated");
+}
+
+void setHolidayAnimation() {
+  currentAnimation = ANIMATION_HOLIDAY;
+  resetHolidayAnimation();
+  Serial.println("Holiday animation activated");
 }
 
 void clearAnimationZone() {

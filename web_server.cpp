@@ -127,6 +127,11 @@ void processRequest(WiFiClient client, String request)
         setAnimationPattern();
         client.println("Pattern activated");
     }
+    else if (request.indexOf("GET /holiday") >= 0)
+    {
+        setHolidayAnimation();
+        client.println("Holiday animation activated");
+    }
     else if (request.indexOf("GET /truck") >= 0)
     {
         setTruckAnimation();
@@ -403,7 +408,7 @@ void sendControlPage(WiFiClient client)
     client.println("<div class='section'>");
     client.println("<h3>Display Modes:</h3>");
     client.println("<button class='control-btn' onclick='setPattern()'>🌈 Rainbow Pattern</button>");
-    client.println("<button class='truck-btn' onclick='setTruck()'>🚛 Truck Animation</button>");
+    client.println("<button class='truck-btn' onclick='setHoliday()'>🎄 Holiday Finish Line</button>");
     client.println("<button class='control-btn' onclick='clearDisplay()'>⚫ Clear Display</button>");
     client.println("</div>");
 
@@ -479,7 +484,7 @@ void sendControlPage(WiFiClient client)
     client.println("<script>");
     client.println("function setColor(colorIndex) { fetch('/color?c=' + colorIndex); }");
     client.println("function setPattern() { fetch('/pattern'); }");
-    client.println("function setTruck() { fetch('/truck'); }");
+    client.println("function setHoliday() { fetch('/holiday'); }");
     client.println("function clearDisplay() { fetch('/clear'); }");
     client.println("function setText() { const text = document.getElementById('textInput').value; fetch('/text?msg=' + encodeURIComponent(text)); }");
     client.println("function setWidget() { const w = document.getElementById('widget').value; fetch('/widget?w=' + w); }");
